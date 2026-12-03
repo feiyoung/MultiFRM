@@ -25,7 +25,7 @@ Check out our [Package Website](https://feiyoung.github.io/MultiFRM/) for a more
 ## Method 1: Install the development version from GitHub
 if (!require("remotes", quietly = TRUE))
   install.packages("remotes")
-remotes::install_github("your-username/MultiFRM")
+remotes::install_github("feiyoung/MultiFRM")
 
 ## Method 2: Install from CRAN
 install.packages("MultiFRM")
@@ -35,7 +35,7 @@ install.packages("MultiFRM")
 
 For usage examples and guided walkthroughs, check the `vignettes` directory of the repo or visit the online articles.
 
-* [Introduction to MultiFRM](https://your-username.github.io/MultiFRM/articles/MultiFRM-intro.html)
+* [Introduction to MultiFRM](https://feiyoung.github.io/MultiFRM/articles/MultiFRM-intro.html)
 
 ### Core Estimators
 
