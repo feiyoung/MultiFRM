@@ -1,0 +1,43 @@
+Package: MultiFRM
+Type: Package
+Title: Multi-Study Factor Regression Models with Correlated Factors and Covariates
+Version: 1.1.0
+Date: 2026-12-03
+Authors@R:  
+     c(person(given = "Wei",
+             family = "Liu",
+             role = c("aut", "cre"),
+             email = "liuweideng@gmail.com"),
+      person(given = "Qingzhi",
+             family = "Zhong",
+             role = c("aut")))
+Author: Wei Liu [aut, cre], Qingzhi Zhong [aut]
+Description: Provides estimation procedure for multi-study factor
+    regression models. The framework accommodates factor-covariate dependence without specifying its
+    functional form and estimates a low-rank coefficient matrix, thereby
+    establishing asymptotic identifiability. A projection-based
+    factor-adjusted procedure separates regression estimation from latent
+    structure recovery, avoiding joint nonconvex optimization. The package
+    implements spectral methods for loading space recovery and structure
+    dimension selection, along with centralized, robust,
+    communication-efficient distributed estimators, and missing-data
+    extensions.
+License: GPL-3
+URL: https://github.com/feiyoung/MultiFRM
+BugReports: https://github.com/feiyoung/MultiFRM/issues
+Depends:
+    R (>= 3.5.0)
+Imports:
+    Rcpp (>= 1.0.10),
+    irlba,
+    stats
+Suggests:
+    knitr,
+    rmarkdown
+LinkingTo:
+    Rcpp,
+    RcppArmadillo
+VignetteBuilder:
+    knitr
+Encoding: UTF-8
+Config/roxygen2/version: 8.0.0

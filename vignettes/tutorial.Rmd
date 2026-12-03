@@ -1,0 +1,339 @@
+---
+title: "Introduction to MultiFRM"
+author: "Wei Liu"
+date: "`r Sys.Date()`"
+output: rmarkdown::html_vignette
+vignette: >
+  %\VignetteIndexEntry{Introduction to MultiFRM}
+  %\VignetteEngine{knitr::rmarkdown}
+  %\VignetteEncoding{UTF-8}
+---
+
+```{r, include = FALSE}
+knitr::opts_chunk$set(
+  collapse = TRUE,
+  comment = "#>",
+  fig.width = 7,
+  fig.height = 5
+)
+```
+
+## 1. Introduction
+
+The `MultiFRM` package provides estimation and inference for **multi-study factor regression models**. The framework jointly models high-dimensional observed covariates and latent factors, accommodating factor-covariate dependence without specifying its functional form.
+
+The core model is defined as:
+  \[
+    X_s = Z_s \beta^\top + F_s A^\top + H_s B_s^\top + E_s
+    \]
+
+where:
+  - \(X_s\) is the \(n_s \times p\) response matrix.
+- \(Z_s\) is the \(n_s \times q\) covariate matrix.
+- \(\beta\) is a low-rank coefficient matrix.
+- \(A\) is the shared loading matrix across all studies.
+- \(B_s\) are study-specific loading matrices, orthogonal to \(A\).
+- \(F_s\) and \(H_s\) are the shared and study-specific latent factors.
+
+A projection-based factor-adjusted procedure separates regression estimation from latent structure recovery, avoiding joint nonconvex optimization. The package further accommodates **distributed computation**, **robust estimation**, and **missing data** extensions.
+
+Let's load the package:
+
+```{r setup, eval = TRUE}
+library(MultiFRM)
+```
+
+## 2. Generating Simulated Data
+
+To illustrate the package's functionality and compare with baseline methods, we use the built-in data generator `generate_data()`. We simulate \(S=3\) studies with \(n=100\) samples, \(p=40\) responses, and \(q=20\) covariates, introducing non-linear relationships between factors and covariates.
+
+```{r data_generation}
+dat <- generate_data(
+  S = 3, n = 100, p = 40, q = 20,
+  rank_beta = 3, r_shared = 3, r_specific = rep(2, 3),
+  relation_use = "sin", # nonlinear confounder
+  seed = 1
+)
+X_list <- dat$X_list
+Z_list <- dat$Z_list
+```
+
+## 3. Centralized MultiFRM
+
+The standard centralized estimator is fitted using the `MultiFRM()` function. It recovers the regression coefficient matrix and the loading spaces.
+
+```{r fit_centralized}
+fit_central <- MultiFRM(
+  X_list = X_list,
+  Z_list = Z_list,
+  r_shared = 3,
+  r_specific = c(2, 2, 2),
+  rank_beta = 3,
+  high_dim = TRUE
+)
+
+# Estimation error of Beta (Frobenius norm)
+norm(fit_central$Beta_hat - dat$Beta, "F")
+```
+
+## 4. Comparison with Baseline Methods
+
+To evaluate the estimation accuracy, we define three metrics commonly used in factor models:
+- `MAE_fun`: Mean Absolute Error for the coefficient matrix \(\beta\).
+- `trace_statistic_fun`: Trace statistic to measure subspace distance for a single loading matrix \(A\).
+- `trace_list_fun`: Average trace statistic across studies for the specific loadings \(B_s\) and factors \(F_s, H_s\).
+
+```{r define_metrics}
+# Metric definitions
+MAE_fun <- function(hbeta, beta) {
+  mean(abs(hbeta - beta))
+}
+
+trace_statistic_fun <- function(H, H0) {
+  tr_fun <- function(x) sum(diag(x))
+  mat1 <- t(H0) %*% H %*% qr.solve(t(H) %*% H) %*% t(H) %*% H0
+  tr_fun(mat1) / tr_fun(t(H0) %*% H0)
+}
+
+trace_list_fun <- function(Hlist, H0list) {
+  trvec <- rep(NA, length(Hlist))
+  for (i in seq_along(trvec)) {
+    trvec[i] <- trace_statistic_fun(Hlist[[i]], H0list[[i]])
+  }
+  return(mean(trvec))
+}
+# A helper for low-rank truncation
+truncate_rank <- function(B, rank) {
+  decomp <- svd(B, nu = rank, nv = rank)
+  decomp$u[, 1:rank, drop = FALSE] %*% 
+    diag(decomp$d[1:rank], nrow = rank) %*% 
+    t(decomp$v[, 1:rank, drop = FALSE])
+}
+```
+To see why handling factor-covariate dependence is crucial, we compare `MultiFRM` against two classic baselines:
+
+1. **Oracle Estimator**: Uses the true latent factors \(F_s\) and \(H_s\) as covariates. This represents the theoretical lower bound of estimation error.
+2. **Two-Stage Estimator**: First estimates \(\beta\) via pooled Ordinary Least Squares (OLS) ignoring latent factors, then extracts factors from the residuals via PCA.
+
+
+Now we compare the estimation results of MultiFRM against the Oracle estimator and the naive Two-Stage estimator:
+
+```{r baselines_computation}
+# --- Method A: Oracle Estimator ---
+Xf_Y <- do.call(rbind, lapply(seq_along(X_list), function(s) {
+  dat$X_list[[s]] - dat$F_list[[s]] %*% t(dat$A) - dat$H_list[[s]] %*% t(dat$B_list[[s]])
+}))
+Xf_X <- do.call(rbind, Z_list)
+Beta_oracle_full <- solve(crossprod(Xf_X), crossprod(Xf_X, Xf_Y))
+Beta_oracle <- truncate_rank(Beta_oracle_full, rank = 3)
+# --- Method B: Two-Stage Estimator (OLS + PCA) ---
+# Stage 1: Naive pooled OLS ignoring factors
+Beta_ols <- solve(crossprod(Xf_X), crossprod(Xf_X, do.call(rbind, X_list)))
+# Stage 2: Extract factors from residuals via PCA (approximate)
+Res_list <- lapply(seq_along(X_list), function(s) X_list[[s]] - Z_list[[s]] %*% Beta_ols)
+# (For brevity in this demo, we don't re-estimate Beta via Two-Stage, we just show OLS bias)
+```
+
+```{r eval_metrics}
+# 1. MultiFRM Estimators
+err_multifrm_beta <- MAE_fun(fit_central$Beta_hat, dat$Beta)
+tr_multifrm_A    <- trace_statistic_fun(fit_central$A_hat, dat$A)
+tr_multifrm_B    <- trace_list_fun(fit_central$B_hat, dat$B_list)
+tr_multifrm_F    <- trace_list_fun(fit_central$F_hat, dat$F_list)
+tr_multifrm_H    <- trace_list_fun(fit_central$H_hat, dat$H_list)
+
+# 2. Oracle Estimators (Theoretical Limit)
+err_oracle_beta <- MAE_fun(Beta_oracle, dat$Beta)
+
+# 3. Two-Stage Estimators (Biased due to confounding)
+err_ols_beta    <- MAE_fun(Beta_ols, dat$Beta)
+
+# Format output into a neat table
+results <- data.frame(
+  Method = c("Oracle", "Two-Stage (OLS)", "MultiFRM"),
+  `MAE(Beta)` = c(err_oracle_beta, err_ols_beta, err_multifrm_beta),
+  `Tr(A)` = c(1.0000, NA, tr_multifrm_A),
+  `Tr(B)` = c(1.0000, NA, tr_multifrm_B),
+  `Tr(F)` = c(1.0000, NA, tr_multifrm_F),
+  `Tr(H)` = c(1.0000, NA, tr_multifrm_H),
+  check.names = FALSE
+)
+
+knitr::kable(results, digits = 4, caption = "Estimation Accuracy Comparison")
+```
+
+As shown in the table, the naive Two-Stage OLS estimator has a severely inflated MAE for the coefficient matrix because it completely ignores the latent confounders (which are correlated with \(Z\)). MultiFRM drastically reduces this error, pushing its performance much closer to the theoretically optimal Oracle bound.
+
+As expected, the naive Two-Stage estimator is heavily biased due to the endogeneity caused by latent factors. `MultiFRM` significantly closes the gap to the Oracle estimator.
+
+## 5. Distributed MultiFRM
+
+When individual-level data cannot be shared across centers, the distributed protocol in `MultiFRM.Distributed()` computes local second-order moments and transmits only summary matrices to a coordinator.
+
+```{r fit_distributed}
+fit_dist <- MultiFRM.Distributed(
+  X_list = X_list,
+  Z_list = Z_list,
+  rank_beta = 3L,
+  r_shared = 3L,
+  r_specific = c(2L, 2L, 2L),
+  lambda_pilot = 1e-4,
+  lambda_final = 1e-4
+)
+
+# Evaluate the distributed estimator using the same metrics
+err_dist_beta <- MAE_fun(fit_dist$Beta_hat, t(dat$Beta))
+tr_dist_A    <- trace_statistic_fun(fit_dist$A_hat, dat$A)
+tr_dist_B    <- trace_list_fun(fit_dist$B_list, dat$B_list)
+tr_dist_F    <- trace_list_fun(fit_dist$F_list, dat$F_list)
+tr_dist_H    <- trace_list_fun(fit_dist$H_list, dat$H_list)
+
+# Compare with Centralized MultiFRM
+dist_results <- data.frame(
+  Method = c("Centralized", "Distributed"),
+  `MAE(Beta)` = c(err_multifrm_beta, err_dist_beta),
+  `Tr(A)` = c(tr_multifrm_A, tr_dist_A),
+  `Tr(B)` = c(tr_multifrm_B, tr_dist_B),
+  `Tr(F)` = c(tr_multifrm_F, tr_dist_F),
+  `Tr(H)` = c(tr_multifrm_H, tr_dist_H),
+  check.names = FALSE
+)
+
+knitr::kable(dist_results, digits = 4, caption = "Centralized vs. Distributed Estimation Accuracy")
+```
+
+The table demonstrates that the distributed estimator achieves almost identical statistical accuracy to the centralized counterpart, despite only requiring the exchange of summary matrices (\(p \times q\) and \(q \times q\)) rather than raw data.
+
+## 6. Robust Estimation
+
+In the presence of heavy-tailed noise or outliers, `MultiFRM.Robust()` uses an IRLS variant of the Huber M-estimator and a fast adaptive Huber covariance estimator.
+
+Let's generate data with heavy-tailed \(t\)-noise and fit the robust model:
+
+```{r fit_robust}
+dat_robust <- generate_robust_data(
+    S = 3, n = 100, p = 120, q = 40,
+    rank_beta = 3,
+    r_shared = 3,
+    r_specific = rep(2,3),
+    rho_A = 0.4,          
+    rho_B = 0.2,           
+    rho_beta = 2.0,        
+    q_f = 0.6,            
+    q_h = 0.6,
+    error_type = "heavy_tailed", t_df=2, ## t_df controls the degree of freedom of t-distribution.
+    seed = 1
+  )
+
+fit_robust <- MultiFRM.Robust(
+  X_list = dat_robust$X_list,
+  Z_list = dat_robust$Z_list,
+  rank_beta = 3L,
+  r_shared = 3L,
+  r_specific = c(2L, 2L, 2L),
+  max_iter = 20L
+)
+
+# Evaluate the robust estimator using the same metrics
+err_robust_beta <- MAE_fun(fit_robust$Beta_hat, dat_robust$Beta)
+tr_robust_A     <- trace_statistic_fun(fit_robust$A_hat, dat_robust$A)
+tr_robust_B     <- trace_list_fun(fit_robust$B_hat, dat_robust$B_list)
+tr_robust_F     <- trace_list_fun(fit_robust$F_hat, dat_robust$F_list)
+tr_robust_H     <- trace_list_fun(fit_robust$H_hat, dat_robust$H_list)
+
+# Format output
+robust_results <- data.frame(
+  Method = "Robust MultiFRM",
+  `MAE(Beta)` = err_robust_beta,
+  `Tr(A)` = tr_robust_A,
+  `Tr(B)` = tr_robust_B,
+  `Tr(F)` = tr_robust_F,
+  `Tr(H)` = tr_robust_H,
+  check.names = FALSE
+)
+
+knitr::kable(robust_results, digits = 4, caption = "Estimation Accuracy under Heavy-tailed Noise")
+```
+
+## 7. Handling Missing Data
+
+When response matrices contain missing entries, `MultiFRM.Miss()` utilizes a pairwise inverse-probability-weighted (IPW) moment estimator.
+
+We generate data with 20% missing entries in both \(X\) and \(Z\):
+
+```{r fit_missing}
+dat_miss <- generate_data_miss(
+  S = 3,
+  n = 200,
+  p = 300,
+  q = 40,
+  rank_beta = 3,
+  r_shared = 3,
+  r_specific = rep(2, 3),
+  q_f=0.3, q_h = 0.3,
+  signal_factor = 0.3, signal_specific = 0.2,
+  missing_case = "both",
+  missing_rate_x = 0.2,
+  missing_rate_z = 0.2,
+  relation_use = "linear",
+  signal_reg = 10,
+  seed = 3
+)
+
+fit_miss <- MultiFRM.Miss(
+  X_list = dat_miss$X_list,
+  Z_list = dat_miss$Z_list,
+  rank_beta = 3,
+  r_shared = 3,
+  r_specific = rep(2, 3),
+  pilot_shrinkage = 1
+)
+
+# Evaluate the missing-data estimator using the same metrics
+# Note: fit_miss$Beta_hat_p_by_q is p x q, matching dat_miss$Beta
+err_miss_beta <- MAE_fun(fit_miss$Beta_hat, dat_miss$Beta)
+tr_miss_A     <- trace_statistic_fun(fit_miss$A_hat, dat_miss$A)
+tr_miss_B     <- trace_list_fun(fit_miss$B_hat, dat_miss$B_list)
+tr_miss_F     <- trace_list_fun(fit_miss$F_hat, dat_miss$F_list)
+tr_miss_H     <- trace_list_fun(fit_miss$H_hat, dat_miss$H_list)
+
+# Format output
+missing_results <- data.frame(
+  Method = "MultiFRM (Missing Data)",
+  `MAE(Beta)` = err_miss_beta,
+  `Tr(A)` = tr_miss_A,
+  `Tr(B)` = tr_miss_B,
+  `Tr(F)` = tr_miss_F,
+  `Tr(H)` = tr_miss_H,
+  check.names = FALSE
+)
+
+knitr::kable(missing_results, digits = 4, caption = "Estimation Accuracy under 20% Missingness")
+```
+
+Even with 20% missing entries in both the response and the covariates, the IPW-based `MultiFRM.Miss()` successfully recovers the underlying low-rank structure and maintains high estimation accuracy.
+
+## 8. Selecting Structure Dimensions
+
+In practice, the true ranks (\(r, r_s, d\)) are unknown. The `SelectParam.MultiFRM()` function estimates these dimensions using regularized eigenvalue-ratio and singular-value-ratio selection.
+
+```{r select_param}
+sel_res <- SelectParam.MultiFRM(
+  X_list = X_list,
+  Z_list = Z_list,
+  r_shared_max = 5L,
+  r_specific_max = 3L,
+  rank_beta_max = 5L,
+  high_dim = TRUE
+)
+
+cat("Selected Shared Rank (r):", sel_res$r_hat, "\n")
+cat("Selected Specific Ranks (r_s):", sel_res$rs_vec, "\n")
+cat("Selected Beta Rank (d):", sel_res$rank_beta, "\n")
+```
+
+## 9. Session Info
+
+```{r session_info}
+sessionInfo()
+```

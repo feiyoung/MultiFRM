@@ -1,0 +1,17 @@
+<urlset xmlns = 'http://www.sitemaps.org/schemas/sitemap/0.9'>
+<url><loc>/404.html</loc></url>
+<url><loc>/articles/index.html</loc></url>
+<url><loc>/articles/tutorial.html</loc></url>
+<url><loc>/authors.html</loc></url>
+<url><loc>/index.html</loc></url>
+<url><loc>/reference/generate_data.html</loc></url>
+<url><loc>/reference/generate_data_miss.html</loc></url>
+<url><loc>/reference/generate_robust_data.html</loc></url>
+<url><loc>/reference/index.html</loc></url>
+<url><loc>/reference/MultiFRM.Distributed.html</loc></url>
+<url><loc>/reference/MultiFRM.html</loc></url>
+<url><loc>/reference/MultiFRM.Miss.html</loc></url>
+<url><loc>/reference/MultiFRM.Robust.html</loc></url>
+<url><loc>/reference/SelectParam.MultiFRM.html</loc></url>
+</urlset>
+
