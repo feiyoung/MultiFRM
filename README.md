@@ -35,7 +35,7 @@ install.packages("MultiFRM")
 
 For usage examples and guided walkthroughs, check the `vignettes` directory of the repo or visit the online articles.
 
-* [Introduction to MultiFRM](https://feiyoung.github.io/MultiFRM/articles/MultiFRM-intro.html)
+* [Introduction to MultiFRM](https://feiyoung.github.io/MultiFRM/articles/tutorial.html)
 
 ### Core Estimators
 
